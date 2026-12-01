@@ -1,0 +1,11 @@
+# Build output
+Debug/
+Release/
+
+# IDE temporary files
+.metadata/
+*.log
+
+# Backup files
+*~
+*.bak
