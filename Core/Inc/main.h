@@ -73,7 +73,6 @@ void Error_Handler(void);
 #define SWO_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
-extern uint32_t system_ticks;
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

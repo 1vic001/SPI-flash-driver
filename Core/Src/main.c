@@ -18,21 +18,19 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdint.h>
 #include <stdbool.h>
+#include "w25q64.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define PAGE_SIZE 256
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -44,21 +42,13 @@
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-volatile bool rx_not_empty = true;
-volatile bool tx_empty = false;
-uint32_t system_ticks;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
-uint8_t spi_transfer(uint8_t data);
-void flash_jedec_id(uint8_t *jedec_id);
-void flash_write_enable();
-void flash_read(uint32_t address, uint8_t *buffer, uint32_t length);
-void flash_write(uint32_t address, uint8_t *buffer, uint32_t length);
-void flash_sector_erase(uint32_t address);
+void flash_test();
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -99,75 +89,9 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+  flash_init();
 
-
-  // PA5 - SCK | PA6 - MISO | PA7 - MOSI | PA4 - CS
-
-  RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN;
-  RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-
-  GPIOA->MODER &= ~(GPIO_MODER_MODER4_Msk | GPIO_MODER_MODER5_Msk
-		  | GPIO_MODER_MODER6_Msk | GPIO_MODER_MODER7_Msk);
-
-  GPIOA->MODER |= ((0b01 << GPIO_MODER_MODER4_Pos) | (0b10 << GPIO_MODER_MODER5_Pos)
-		  | (0b10 << GPIO_MODER_MODER6_Pos) | (0b10 << GPIO_MODER_MODER7_Pos));
-
-  GPIOA->AFR[0] &= ~(GPIO_AFRL_AFSEL5_Msk | GPIO_AFRL_AFSEL6_Msk |
-                     GPIO_AFRL_AFSEL7_Msk);
-
-  GPIOA->AFR[0] |= ((0b0101 << GPIO_AFRL_AFSEL5_Pos) | (0b0101 << GPIO_AFRL_AFSEL6_Pos)
-		  | (0b0101 << GPIO_AFRL_AFSEL7_Pos));
-
-  GPIOA->OSPEEDR &= ~(
-      GPIO_OSPEEDR_OSPEED5_Msk |
-      GPIO_OSPEEDR_OSPEED6_Msk |
-      GPIO_OSPEEDR_OSPEED7_Msk
-  );
-
-  GPIOA->OSPEEDR |= (
-      (0b10 << GPIO_OSPEEDR_OSPEED5_Pos) |
-      (0b10 << GPIO_OSPEEDR_OSPEED6_Pos) |
-      (0b10 << GPIO_OSPEEDR_OSPEED7_Pos)
-  );
-
-  GPIOA->BSRR = GPIO_BSRR_BS4;
-
-  SPI1->CR1 &= ~SPI_CR1_BR_Msk;
-  SPI1->CR1 |= (0b111 << SPI_CR1_BR_Pos);
-
-  SPI1->CR1 |= SPI_CR1_MSTR; // master select
-
-  SPI1->CR1 &= ~SPI_CR1_CPOL; // clock polarity -> 0 | CLOCK idle state -> LOW
-
-  SPI1->CR1 &= ~SPI_CR1_CPHA; // clock phase -> 0 | first clock transition is the first data capture edge
-
-  SPI1->CR1 |= SPI_CR1_SSM; // software management for slave
-
-  SPI1->CR1 |= SPI_CR1_SSI; // NSS pin -> active HIGH
-
-  //SPI1->CR2 |= SPI_CR2_TXEIE;
-  //SPI1->CR2 |= SPI_CR2_RXNEIE;
-
-  SPI1->CR1 |= SPI_CR1_SPE;
-
-  flash_sector_erase(0x00);
-
-  uint8_t buffer[32];
-  for (int i = 0; i < 32; i++) {
-	  buffer[i] = 0xE7;
-  }
-
-  flash_write(0xF0, buffer, sizeof(buffer));
-
-  uint8_t receive_buffer[32];
-
-  flash_read(0xF0, receive_buffer, sizeof(receive_buffer));
-
-
-
-
-
-
+  flash_test();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -300,157 +224,30 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void flash_test() {
+	  FlashStatus status = FLASH_OK;
 
-uint8_t spi_transfer(uint8_t data) {
-	while(!(SPI1->SR & SPI_SR_TXE));
+	  uint8_t jedec_id[3] = {0};
 
-	SPI1->DR = data;
+	  status = flash_jedec_id(jedec_id, sizeof(jedec_id));
 
-	while(!(SPI1->SR & SPI_SR_RXNE));
+	  status = flash_write_enable();
 
-	uint8_t received = SPI1->DR;
+	  uint8_t status1register = 0;
 
-	return received;
+	  status = flash_read_status1(&status1register);
 
-}
+	  status = flash_sector_erase(7999997);
 
-void CS_LOW() {
-	GPIOA->BSRR = GPIO_BSRR_BR4;
-}
+	  uint8_t receive[3] = {0};
 
-void CS_HIGH() {
-	GPIOA->BSRR = GPIO_BSRR_BS4;
-}
+	  status = flash_read(7999997, receive, sizeof(receive));
 
-uint8_t flash_read_status1() {
-	uint8_t status;
+	  uint8_t transmit[32] = {0xA5};
 
-	CS_LOW();
+	  status = flash_write(7999997, transmit, 0);
 
-	spi_transfer(0x05);
-
-	status = spi_transfer(0xFF);
-
-	while (SPI1->SR & SPI_SR_BSY);
-
-	CS_HIGH();
-
-	return status;
-}
-
-void flash_jedec_id(uint8_t *jedec_id) {
-
-	CS_LOW();
-
-	spi_transfer(0x9F);
-    jedec_id[0] = spi_transfer(0xFF);
-    jedec_id[1] = spi_transfer(0xFF);
-	jedec_id[2] = spi_transfer(0xFF);
-
-	while (SPI1->SR & SPI_SR_BSY); // wait while transaction is not finished
-
-	CS_HIGH();
-}
-
-void flash_write_enable() {
-	CS_LOW();
-
-	spi_transfer(0x06);
-
-	while (SPI1->SR & SPI_SR_BSY);
-
-	CS_HIGH();
-}
-
-void spi_send_address(uint32_t address) {
-	// spi_transfer() transmits only 8 bits,
-	//so you need to shift the result so it doesn't get truncated
-	spi_transfer((uint8_t)(address >> 16));
-	spi_transfer((uint8_t)(address >> 8));
-	spi_transfer((uint8_t)(address));
-}
-
-void flash_read(uint32_t address, uint8_t *buffer, uint32_t length) {
-
-	CS_LOW();
-
-	spi_transfer(0x03);
-
-	spi_send_address(address);
-
-	for (uint32_t i = 0; i < length; i++) {
-		buffer[i] = spi_transfer(0xFF);
-	}
-
-	while (SPI1->SR & SPI_SR_BSY);
-
-
-	CS_HIGH();
-
-}
-
-uint32_t flash_page_program(uint32_t address, uint8_t *buffer, uint32_t length) {
-
-	uint32_t available_length = (PAGE_SIZE - (address % PAGE_SIZE));
-
-	uint32_t bytes_to_write = (available_length < length) ? available_length : length;
-
-	flash_write_enable();
-
-	CS_LOW();
-
-	spi_transfer(0x02);
-
-	spi_send_address(address);
-
-	for (uint32_t i = 0; i < bytes_to_write; i++) {
-		spi_transfer(buffer[i]);
-	}
-
-	while (SPI1->SR & SPI_SR_BSY); // STM32 busy check
-
-	CS_HIGH();
-
-	while (flash_read_status1() & 0x01); // flash busy check (read data sheet)
-
-
-	return bytes_to_write;
-
-}
-
-void flash_write(uint32_t address, uint8_t *buffer, uint32_t length) {
-	uint32_t position = 0;
-
-	while (position < length) {
-		position += flash_page_program(address+position, &buffer[position], length-position);
-	}
-}
-
-void flash_sector_erase(uint32_t address) {
-	flash_write_enable();
-
-	CS_LOW();
-
-	spi_transfer(0x20);
-
-	spi_send_address(address);
-
-	while(SPI1->SR & SPI_SR_BSY);
-
-	CS_HIGH();
-
-	while(flash_read_status1() & 0x01);
-
-}
-
-void SPI1_IRQHandler() {
-	if (SPI1->SR & SPI_SR_TXE) {
-		tx_empty = true;
-	}
-
-	if (SPI1->SR & SPI_SR_RXNE) {
-		rx_not_empty = true;
-	}
+	  status = flash_read(7999997, receive, 0);
 }
 
 /* USER CODE END 4 */
