@@ -13,7 +13,7 @@
 
 #define W25Q64_PAGE_SIZE 256u
 #define W25Q64_CAPACITY 8000000u
-#define TIMEOUT_MS 3000u
+#define FLASH_TIMEOUT_MS 3000u
 
 typedef enum {
     FLASH_OK,

@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "w25q64.h"
+#include <spi_driver.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -89,6 +90,7 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+  spi_init();
   flash_init();
 
   flash_test();
@@ -243,11 +245,11 @@ void flash_test() {
 
 	  status = flash_read(7999997, receive, sizeof(receive));
 
-	  uint8_t transmit[32] = {0xA5};
+	  uint8_t transmit[3] = {0xA5};
 
-	  status = flash_write(7999997, transmit, 0);
+	  status = flash_write(7999997, transmit, 3);
 
-	  status = flash_read(7999997, receive, 0);
+	  status = flash_read(7999997, receive, 3);
 }
 
 /* USER CODE END 4 */

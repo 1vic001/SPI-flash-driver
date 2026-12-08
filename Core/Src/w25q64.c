@@ -6,92 +6,21 @@
  */
 
 #include "w25q64.h"
+#include "spi_driver.h"
 #include "stm32f411xe.h"
 #include "stm32f4xx_hal.h"
 
 
 void flash_init() {
-	  // PA5 - SCK | PA6 - MISO | PA7 - MOSI | PA4 - CS
+	// PA4 -> CS
+	GPIOA->MODER &= ~GPIO_MODER_MODER4_Msk;
+	GPIOA->MODER |= (0b01 << GPIO_MODER_MODER4_Pos);
 
-	  RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN;
-	  RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-
-	  GPIOA->MODER &= ~(GPIO_MODER_MODER4_Msk | GPIO_MODER_MODER5_Msk
-			  | GPIO_MODER_MODER6_Msk | GPIO_MODER_MODER7_Msk);
-
-	  GPIOA->MODER |= ((0b01 << GPIO_MODER_MODER4_Pos) | (0b10 << GPIO_MODER_MODER5_Pos)
-			  | (0b10 << GPIO_MODER_MODER6_Pos) | (0b10 << GPIO_MODER_MODER7_Pos));
-
-	  GPIOA->AFR[0] &= ~(GPIO_AFRL_AFSEL5_Msk | GPIO_AFRL_AFSEL6_Msk |
-	                     GPIO_AFRL_AFSEL7_Msk);
-
-	  GPIOA->AFR[0] |= ((0b0101 << GPIO_AFRL_AFSEL5_Pos) | (0b0101 << GPIO_AFRL_AFSEL6_Pos)
-			  | (0b0101 << GPIO_AFRL_AFSEL7_Pos));
-
-	  GPIOA->OSPEEDR &= ~(
-	      GPIO_OSPEEDR_OSPEED5_Msk |
-	      GPIO_OSPEEDR_OSPEED6_Msk |
-	      GPIO_OSPEEDR_OSPEED7_Msk
-	  );
-
-	  GPIOA->OSPEEDR |= (
-	      (0b10 << GPIO_OSPEEDR_OSPEED5_Pos) |
-	      (0b10 << GPIO_OSPEEDR_OSPEED6_Pos) |
-	      (0b10 << GPIO_OSPEEDR_OSPEED7_Pos)
-	  );
-
-	  GPIOA->BSRR = GPIO_BSRR_BS4;
-
-	  SPI1->CR1 &= ~SPI_CR1_BR_Msk;
-	  SPI1->CR1 |= (0b111 << SPI_CR1_BR_Pos);
-
-	  SPI1->CR1 |= SPI_CR1_MSTR; // master select
-
-	  SPI1->CR1 &= ~SPI_CR1_CPOL; // clock polarity -> 0 | CLOCK idle state -> LOW
-
-	  SPI1->CR1 &= ~SPI_CR1_CPHA; // clock phase -> 0 | first clock transition is the first data capture edge
-
-	  SPI1->CR1 |= SPI_CR1_SSM; // software management for slave
-
-	  SPI1->CR1 |= SPI_CR1_SSI; // NSS pin -> active HIGH
-
-	  //SPI1->CR2 |= SPI_CR2_TXEIE; // Interrupts (disabled for now)
-	  //SPI1->CR2 |= SPI_CR2_RXNEIE;
-
-	  SPI1->CR1 |= SPI_CR1_SPE;
+	// Set CS pin to high
+	GPIOA->BSRR = GPIO_BSRR_BS4;
 }
 
-static FlashStatus spi_transfer(const uint8_t data, uint8_t *received) {
 
-	uint32_t start = HAL_GetTick();
-
-	while(!(SPI1->SR & SPI_SR_TXE)) {
-		if ((HAL_GetTick() - start) >= TIMEOUT_MS) {
-			return	FLASH_ERROR_TIMEOUT;
-		}
-	}
-
-	SPI1->DR = data;
-
-	start = HAL_GetTick();
-
-	while(!(SPI1->SR & SPI_SR_RXNE)) {
-		if ((HAL_GetTick() - start) >= TIMEOUT_MS) {
-			return	FLASH_ERROR_TIMEOUT;
-		}
-	}
-
-	uint8_t temp;
-
-	temp = SPI1->DR;
-
-	if (received != NULL) {
-		*received = temp;
-	}
-
-	return FLASH_OK;
-
-}
 
 static void CS_LOW() {
 	GPIOA->BSRR = GPIO_BSRR_BR4;
@@ -102,16 +31,20 @@ static void CS_HIGH() {
 
 }
 
-static FlashStatus spi_bsy_check() {
-	uint32_t start = HAL_GetTick();
+FlashStatus Flash_convert_spi_status(SPI_Status status) {
 
-	while (SPI1->SR & SPI_SR_BSY) {
-		if ((HAL_GetTick() - start) >= TIMEOUT_MS) {
+	switch (status) {
+		case SPI_OK:
+			return FLASH_OK;
+			break;
+		case SPI_ERROR_TIMEOUT:
 			return FLASH_ERROR_TIMEOUT;
-		}
+			break;
+		case SPI_ERROR_INVALID_ARGUMENT:
+			return FLASH_ERROR_INVALID_ARGUMENT;
+			break;
 	}
 
-	return FLASH_OK;
 }
 
 static FlashStatus flash_bsy_check() {
@@ -130,7 +63,7 @@ static FlashStatus flash_bsy_check() {
 			break;
 		}
 
-		if ((HAL_GetTick() - start) >= TIMEOUT_MS) {
+		if ((HAL_GetTick() - start) >= FLASH_TIMEOUT_MS) {
 			return FLASH_ERROR_TIMEOUT;
 		}
 	}
@@ -146,21 +79,21 @@ FlashStatus flash_read_status1(uint8_t *status) {
 
 	CS_LOW();
 
-	FlashStatus flash_status = spi_transfer(0x05, NULL);
+	FlashStatus flash_status = Flash_convert_spi_status(spi_transfer(0x05, NULL));
 
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
-	flash_status = spi_transfer(0xFF, status);
+	flash_status = Flash_convert_spi_status(spi_transfer(0xFF, status));
 
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
-	flash_status = spi_bsy_check();
+	flash_status = Flash_convert_spi_status(spi_bsy_check());
 
 	CS_HIGH();
 
@@ -174,14 +107,14 @@ FlashStatus flash_jedec_id(uint8_t *jedec_id, size_t arr_size) {
 
 	CS_LOW();
 
-	FlashStatus flash_status = spi_transfer(0x9F, NULL);
+	FlashStatus flash_status = Flash_convert_spi_status(spi_transfer(0x9F, NULL));
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
 	for (uint8_t i = 0; i < 3u; i++) {
-	    flash_status = spi_transfer(0xFF, &jedec_id[i]);
+	    flash_status = Flash_convert_spi_status(spi_transfer(0xFF, &jedec_id[i]));
 		if (flash_status != FLASH_OK) {
 			CS_HIGH();
 			return flash_status;
@@ -189,7 +122,7 @@ FlashStatus flash_jedec_id(uint8_t *jedec_id, size_t arr_size) {
 	}
 
 
-	FlashStatus status = spi_bsy_check();
+	FlashStatus status = Flash_convert_spi_status(spi_bsy_check());
 
 	CS_HIGH();
 
@@ -203,13 +136,13 @@ FlashStatus flash_write_enable() {
 
 	CS_LOW();
 
-	flash_status = spi_transfer(0x06, NULL);
+	flash_status = Flash_convert_spi_status(spi_transfer(0x06, NULL));
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
-	flash_status = spi_bsy_check();
+	flash_status = Flash_convert_spi_status(spi_bsy_check());
 
 	CS_HIGH();
 
@@ -230,18 +163,18 @@ FlashStatus flash_write_enable() {
 	return flash_status;
 }
 
-static FlashStatus spi_send_address(uint32_t address) {
+static FlashStatus flash_send_address(uint32_t address) {
 	// spi_transfer() transmits only 8 bits,
 	//so you need to shift the result so it doesn't get truncated
-	FlashStatus flash_status = spi_transfer((uint8_t)(address >> 16), NULL);
+	FlashStatus flash_status = Flash_convert_spi_status(spi_transfer((uint8_t)(address >> 16), NULL));
 	if (flash_status != FLASH_OK) {
 		return flash_status;
 	}
-	flash_status = spi_transfer((uint8_t)(address >> 8), NULL);
+	flash_status = Flash_convert_spi_status(spi_transfer((uint8_t)(address >> 8), NULL));
 	if (flash_status != FLASH_OK) {
 		return flash_status;
 	}
-	flash_status = spi_transfer((uint8_t)(address), NULL);
+	flash_status = Flash_convert_spi_status(spi_transfer((uint8_t)(address), NULL));
 	if (flash_status != FLASH_OK) {
 		return flash_status;
 	}
@@ -265,27 +198,27 @@ FlashStatus flash_read(uint32_t address, uint8_t *buffer, uint32_t length) {
 
 	CS_LOW();
 
-	FlashStatus flash_status = spi_transfer(0x03, NULL);
+	FlashStatus flash_status = Flash_convert_spi_status(spi_transfer(0x03, NULL));
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
-	flash_status = spi_send_address(address);
+	flash_status = flash_send_address(address);
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
 	for (uint32_t i = 0; i < length; i++) {
-		flash_status = spi_transfer(0xFF, &buffer[i]);
+		flash_status = Flash_convert_spi_status(spi_transfer(0xFF, &buffer[i]));
 		if (flash_status != FLASH_OK) {
 			CS_HIGH();
 			return flash_status;
 		}
 	}
 
-	flash_status = spi_bsy_check();
+	flash_status = Flash_convert_spi_status(spi_bsy_check());
 
 	CS_HIGH();
 
@@ -309,27 +242,27 @@ static FlashStatus flash_page_program(uint32_t address, const uint8_t *buffer, u
 
 	CS_LOW();
 
-	flash_status = spi_transfer(0x02, NULL);
+	flash_status = Flash_convert_spi_status(spi_transfer(0x02, NULL));
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
-	flash_status = spi_send_address(address);
+	flash_status = flash_send_address(address);
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
 	for (uint32_t i = 0; i < bytes_to_write; i++) {
-		flash_status = spi_transfer(buffer[i], NULL);
+		flash_status = Flash_convert_spi_status(spi_transfer(buffer[i], NULL));
 		if (flash_status != FLASH_OK) {
 			CS_HIGH();
 			return flash_status;
 		}
 	}
 
-	flash_status = spi_bsy_check(); // STM32 busy check
+	flash_status = Flash_convert_spi_status(spi_bsy_check()); // STM32 busy check
 
 	CS_HIGH();
 
@@ -398,19 +331,19 @@ FlashStatus flash_sector_erase(uint32_t address) {
 
 	CS_LOW();
 
-	flash_status = spi_transfer(0x20, NULL);
+	flash_status = Flash_convert_spi_status(spi_transfer(0x20, NULL));
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
-	flash_status = spi_send_address(address);
+	flash_status = flash_send_address(address);
 	if (flash_status != FLASH_OK) {
 		CS_HIGH();
 		return flash_status;
 	}
 
-	flash_status = spi_bsy_check();
+	flash_status = Flash_convert_spi_status(spi_bsy_check());
 
 	CS_HIGH();
 
